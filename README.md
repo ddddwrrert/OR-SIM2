@@ -176,7 +176,15 @@ Use a fresh copy of the task for each experimental run. The SIM helper writes to
 
 ### Prediction-based decisions
 
-Register a rule before changing the strategy. This example predicts that the next batch will draw from at least three distinct parents while keeping at least 80% valid evaluations.
+For written criteria, register the comparison and the evidence limit as JSON at `begin`. The criteria can refer to prior batches, compare parent concentration and repeated changes in evaluation failures, and call for insufficient evidence when the batch is too small. A numeric threshold is optional.
+
+```json
+{"criteria":"Compare parent concentration with the preceding batches, then check whether evaluation failures repeatedly increased.","insufficientEvidence":"Return insufficient evidence when too few candidates or no comparable prior batches are available."}
+```
+
+After the batch, run `node "$KIT/sim-memory.mjs" measure` to preview the saved rule and measured results. The optimizer compares them with the evidence specified before the batch and saves its decision with `finish "<observed outcome>" --decision <action> "<rationale using the evidence>"`. The action is one of `continue`, `adjust`, `rollback`, or `insufficient_evidence`. Empty or incomplete batches yield insufficient evidence. The record identifies whether the decision came from the optimizer or the automatic rule evaluator.
+
+For numeric mode, register a success condition and an optional guard before changing the strategy. The thresholds below illustrate the syntax.
 
 ```bash
 node "$KIT/sim-memory.mjs" begin "Concentrated parent selection" \

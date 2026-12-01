@@ -4,14 +4,16 @@ import { join } from 'node:path'
 import { budgetReport } from './plugins/dsh-evolve-loop/src/budget.js'
 import { candidateId, candidateOrdinals } from './plugins/dsh-evolve-loop/src/candidates.js'
 import { merit, readPopulation } from './plugins/dsh-evolve-loop/src/population.js'
+import { assess, parseAssessment, parseCriteria } from './sim-criteria.mjs'
 
 const runDir = join(process.cwd(), 'run')
 const memoryPath = join(runDir, 'sim_memory.json')
 const usage = [
   'Usage (from the task folder):',
   '  node /path/to/sim-memory.mjs show',
+  '  node /path/to/sim-memory.mjs measure',
   '  node /path/to/sim-memory.mjs begin "<problem>" "<evidence>" "<change and rationale>" "<prediction>" "<rule JSON>"',
-  '  node /path/to/sim-memory.mjs finish "<observed outcome>"',
+  '  node /path/to/sim-memory.mjs finish "<observed outcome>" [--decision <action> "<rationale>"]',
 ].join('\n')
 
 const metricMax = {
@@ -30,6 +32,8 @@ const comparisons = new Map([
 
 function parseRule(raw) {
   const rule = JSON.parse(raw)
+  const written = parseCriteria(rule)
+  if (written) return written
   for (const name of ['success', 'guard']) {
     const condition = rule?.[name]
     if (name === 'guard' && condition === undefined) continue
@@ -105,10 +109,12 @@ async function saveMemory(memory) {
 async function main() {
   const [command, ...rawArgs] = process.argv.slice(2)
   const args = rawArgs.map(value => value.trim())
-  const expectedArgs = new Map([['show', 0], ['begin', 5], ['finish', 1]])
-  if (expectedArgs.get(command) !== args.length || args.some(value => !value)) {
+  const expectedArgs = new Map([['show', 0], ['measure', 0], ['begin', 5], ['finish', 1]])
+  const allowedLength = expectedArgs.get(command) === args.length || (command === 'finish' && args.length === 4)
+  if (!allowedLength || args.some(value => !value)) {
     throw new Error(usage)
   }
+  const assessment = command === 'finish' ? parseAssessment(args) : null
 
   const memory = await loadMemory()
   if (command === 'show') {
@@ -149,18 +155,26 @@ async function main() {
   const candidateIds = ids.filter(id => !previousIds.has(id))
   const spent = candidateIds.length
   const measurements = measureBatch(candidateIds, population, attempt.bestBefore)
+  const batchBudget = {
+    usedBefore,
+    usedAfter: budget.used,
+    spent,
+    candidateRange: spent === 0 ? null : [usedBefore + 1, budget.used],
+    candidateIds,
+  }
+  if (command === 'measure') {
+    console.log(JSON.stringify({ rule: attempt.rule, measurements, budget: batchBudget }, null, 2))
+    return
+  }
+
+  const decision = assess(attempt.rule, assessment, spent, measurements.recorded)
+    ?? { ...decide(attempt.rule, measurements), source: 'automatic' }
   const completed = {
     ...attempt,
     observedOutcome: args[0],
     measurements,
-    decision: decide(attempt.rule, measurements),
-    budget: {
-      usedBefore,
-      usedAfter: budget.used,
-      spent,
-      candidateRange: spent === 0 ? null : [usedBefore + 1, budget.used],
-      candidateIds,
-    },
+    decision,
+    budget: batchBudget,
   }
   let entry = memory.problems.find(item => item.problem === problem)
   if (!entry) {
